@@ -87,12 +87,62 @@ function compositeCaptures(captures, callback) {
 }
 
 
+function exportToPDF(dataUrl, width, height, filename) {
+    var format = width > height ? 'l' : 'p';
+    var pdf = new jspdf.jsPDF({orientation: format, unit: 'pt'});
+    var pageW = pdf.internal.pageSize.getWidth();
+    var pageH = pdf.internal.pageSize.getHeight();
+    var scale = pageW / width;
+    var scaledH = height * scale;
+
+    if (scaledH <= pageH) {
+        pdf.addImage(dataUrl, 'JPEG', 0, 0, pageW, scaledH);
+    } else {
+        var canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        var ctx = canvas.getContext('2d');
+        var img = new Image();
+        img.onload = function() {
+            ctx.drawImage(img, 0, 0);
+            var sliceH = pageH / scale;
+            var pages = Math.ceil(height / sliceH);
+            for (var i = 0; i < pages; i++) {
+                if (i > 0) pdf.addPage();
+                var sy = Math.round(i * sliceH);
+                var sh = Math.round(Math.min(sliceH, height - sy));
+                var sliceCanvas = document.createElement('canvas');
+                sliceCanvas.width = width;
+                sliceCanvas.height = sh;
+                var sliceCtx = sliceCanvas.getContext('2d');
+                sliceCtx.drawImage(canvas, 0, sy, width, sh, 0, 0, width, sh);
+                pdf.addImage(sliceCanvas.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, pageW, sh * scale);
+            }
+            pdf.save(filename.replace(/\.[^.]+$/, '.pdf'));
+        };
+        img.src = dataUrl;
+        return;
+    }
+    pdf.save(filename.replace(/\.[^.]+$/, '.pdf'));
+}
+
 document.getElementById('btn-download').addEventListener('click', function() {
     if (!captureData) return;
 
     var format = document.getElementById('select-format').value;
     var img = document.getElementById('preview-img');
     var url = img.src;
+
+    var sourceName = captureData.sourceUrl
+        ? captureData.sourceUrl.replace(/^https?:\/\//, '').replace(/[^a-z0-9]+/gi, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+        : 'page';
+
+    var filename = 'screencapture-' + sourceName + '-' + Date.now() + '.' + format;
+
+    if (format === 'pdf') {
+        exportToPDF(url, img.naturalWidth, img.naturalHeight, filename);
+        return;
+    }
 
     if (format === 'jpeg') {
         var c = document.createElement('canvas');
@@ -102,12 +152,6 @@ document.getElementById('btn-download').addEventListener('click', function() {
         ctx.drawImage(img, 0, 0);
         url = c.toDataURL('image/jpeg', 0.92);
     }
-
-    var sourceName = captureData.sourceUrl
-        ? captureData.sourceUrl.replace(/^https?:\/\//, '').replace(/[^a-z0-9]+/gi, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
-        : 'page';
-
-    var filename = 'screencapture-' + sourceName + '-' + Date.now() + '.' + format;
 
     chrome.downloads.download({
         url: url,

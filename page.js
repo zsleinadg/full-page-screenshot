@@ -30,8 +30,6 @@ if (!window.__fpsLoaded) {
             return true;
 
         } else if (msg.action === 'scrollTo') {
-            document.documentElement.style.overflow = 'auto';
-            if (document.body) document.body.style.overflow = 'auto';
             document.documentElement.scrollTop = msg.y;
             if (document.body) document.body.scrollTop = msg.y;
             window.scrollTo(msg.x, msg.y);

@@ -4,11 +4,45 @@
   <meta charset=utf-8>
   <title>Full Page Screenshot</title>
   <style>
-    body { font: 13px/1.4 system-ui, sans-serif; margin: 0; padding: 20px; background:#fff; color:#333; min-width:180px; text-align:center; }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font: 13px/1.4 system-ui, sans-serif;
+      background: #1a1a2e; color: #eee;
+      width: 300px; padding: 20px;
+    }
+    h1 {
+      font-size: 15px; margin-bottom: 16px;
+      color: #e94560; font-weight: 600;
+    }
+    #status-text {
+      margin-bottom: 12px; font-size: 13px;
+      color: #ccc; min-height: 18px;
+    }
+    .progress-track {
+      width: 100%; height: 8px;
+      background: #0f3460; border-radius: 4px;
+      overflow: hidden; margin-bottom: 4px;
+    }
+    .progress-fill {
+      height: 100%; width: 0%;
+      background: #e94560; border-radius: 4px;
+      transition: width 0.3s ease;
+    }
+    #progress-label {
+      font-size: 11px; color: #888;
+      text-align: right;
+    }
+    .error { color: #e94560; }
+    .success { color: #2ecc71; }
   </style>
 </head>
 <body>
-  <p>Captura iniciada...</p>
+  <h1>Full Page Screenshot</h1>
+  <div id="status-text">Iniciando captura...</div>
+  <div class="progress-track">
+    <div class="progress-fill" id="progress-fill"></div>
+  </div>
+  <div id="progress-label"></div>
   <script src="popup.js"></script>
 </body>
 </html>
