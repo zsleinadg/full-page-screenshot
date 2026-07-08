@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "manifest_version": 2,
   "description": "Captura de tela de pagina inteira para OperaGX",
+  "developer": {
+    "name": "Daniel Muniz",
+    "url": "https://github.com/zsleinadg/full-page-screenshot"
+  },
+  "homepage_url": "https://github.com/zsleinadg/full-page-screenshot",
   "browser_action": {
     "default_icon": "icon16.png",
     "default_popup": "popup.html"
@@ -20,7 +25,6 @@
   },
   "permissions": [
     "activeTab",
-    "storage",
     "unlimitedStorage",
     "downloads",
     "contextMenus",
