@@ -1,44 +1,33 @@
 # Full Page Screenshot
 
-Extensão para OperaGX/Chrome que captura a página inteira em um clique — ideal para prints de páginas web completas sem precisar de ferramentas externas.
+Extensão Manifest V3 para capturar páginas HTTP e HTTPS. Clique na câmera, pressione **Alt+Shift+P** ou escolha **Capturar página inteira** no menu de contexto. Mantenha a aba ativa e evite rolar ou redimensionar a janela. Ao usar o ícone ou o atalho, acompanhe o contador e a barra de progresso no canto superior direito. A página rola de baixo para cima. Pelo menu de contexto, acompanhe a porcentagem no ícone. A prévia abre ao final.
 
-> Baseado no código MIT de [Peter Coles (mrcoles)](https://github.com/mrcoles/full-page-screen-capture-chrome-extension). Não afiliado ao GoFullPage oficial.
+Clique na imagem para ampliar. Escolha PNG ou JPEG para salvar a parte selecionada, ou PDF para reunir todas as partes em páginas A4. Salve antes de fechar ou atualizar a prévia.
 
-## Funcionalidades
+## Desenvolvimento
 
-- Captura de página inteira com um clique
-- Exportação em **PNG**, **JPEG** e **PDF**
-- Barra de progresso em tempo real
-- Atalho de teclado: `Alt+Shift+P`
-- Menu de contexto: clique direito → "Capturar página inteira"
-- Funciona em páginas com scroll infinito e SPAs
-- Suporte a páginas muito grandes (composição em múltiplos canvas)
+Em opera://extensions, ative o modo de desenvolvedor e carregue a pasta que contém manifest.json sem compactação. Se o Opera classificar a extensão como mal-intencionada, interrompa a instalação e siga o [guia de revisão](AUDITORIA.md). Não desative as proteções do navegador.
 
-## Como usar
+Para gerar o pacote execute `./package.ps1` no PowerShell. A extensão não requer compilação. Para o teste de integração, use Node 24 e execute na raiz do projeto
 
-1. Navegue até a página que deseja capturar
-2. Clique no ícone da extensão na barra de ferramentas (ou `Alt+Shift+P`, ou clique direito → "Capturar página inteira")
-3. Aguarde a barra de progresso
-4. Uma nova aba será aberta com o resultado
-5. Selecione o formato desejado (PNG/JPEG/PDF) e clique em **Download**
+```powershell
+npm install --no-save --package-lock=false playwright-core@1.63.0
+npx playwright-core install chromium
+node test.cjs
+```
 
-## Instalação
+O teste usa um perfil temporário do Chromium com depuração de extensões, uma página local simulada e o manifesto original.
 
-### OperaGX / Opera (modo desenvolvedor)
+## Limites
 
-1. Baixe ou clone este repositório
-2. Abra `opera://extensions`
-3. Ative "Modo do desenvolvedor"
-4. Clique em "Carregar sem compactação"
-5. Selecione a pasta do projeto
+A captura mede o documento no início. Páginas infinitas, conteúdo virtualizado, painéis com rolagem própria, elementos fixos e carregamento tardio podem gerar repetições ou omissões. Não expande iframes. Páginas internas e sites protegidos pelo navegador podem impedir a captura.
 
-### Chrome / Edge
+A captura usa uma sobreposição de 200 px em janelas com altura superior a 400 px. Limites por sessão de 160 milhões de caracteres de imagens codificadas, 180 quadros, 80 milhões de pixels e 16.384 px de largura. Imagens altas são divididas a cada 16.384 px. A memória disponível pode reduzir esses limites.
 
-Mesmo procedimento em `chrome://extensions` ou `edge://extensions`.
+[Privacidade](PRIVACY.md) · [Licença MIT](LICENSE) · [Suporte](https://github.com/zsleinadg/full-page-screenshot/issues)
 
-## Licença
+Projeto independente baseado no [trabalho de Peter Coles](https://github.com/mrcoles/full-page-screen-capture-chrome-extension), sem vínculo com o GoFullPage oficial.
 
-MIT License — veja o arquivo [LICENSE](LICENSE).
+## Opera Add-ons
 
-Copyright original © Peter Coles (mrcoles)
-Copyright das modificações © Full Page Screenshot contributors
+Veja [a prévia da captura](store/02-previa.png) e [a exportação em PDF](store/03-pdf.png). Para gerar o ZIP da extensão, execute `./package.ps1` na raiz. As imagens da loja ficam em `store/`.

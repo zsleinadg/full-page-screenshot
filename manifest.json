@@ -1,23 +1,19 @@
 {
   "name": "Full Page Screenshot",
-  "version": "1.0.0",
-  "manifest_version": 2,
-  "description": "Captura de tela de pagina inteira para OperaGX",
-  "developer": {
-    "name": "Daniel Muniz",
-    "url": "https://github.com/zsleinadg/full-page-screenshot"
-  },
+  "version": "1.1.3",
+  "manifest_version": 3,
+  "description": "Capture a página inteira e salve em PNG, JPEG ou PDF. Processamento local, sem conta.",
+  "author": "Daniel Muniz",
   "homepage_url": "https://github.com/zsleinadg/full-page-screenshot",
-  "browser_action": {
-    "default_icon": "icon16.png",
-    "default_popup": "popup.html"
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Capturar página inteira"
   },
   "background": {
-    "scripts": ["background.js"],
-    "persistent": true
+    "service_worker": "background.js"
   },
   "commands": {
-    "_execute_browser_action": {
+    "_execute_action": {
       "suggested_key": {
         "default": "Alt+Shift+P"
       }
@@ -25,10 +21,8 @@
   },
   "permissions": [
     "activeTab",
-    "unlimitedStorage",
-    "downloads",
-    "contextMenus",
-    "<all_urls>"
+    "scripting",
+    "contextMenus"
   ],
   "icons": {
     "16": "icon16.png",

@@ -13,3 +13,9 @@ Desktop.ini
 *.zip
 *.crx
 *.pem
+
+node_modules/
+
+# Local submission materials
+/AUDITORIA.md
+/store/PUBLICACAO.md

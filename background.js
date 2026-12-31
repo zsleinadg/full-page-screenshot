@@ -1,263 +1,158 @@
-var DEBUG = false;
-
-var MAX_PRIMARY_DIMENSION = 15000 * 2;
-var MAX_SECONDARY_DIMENSION = 4000 * 2;
-var MAX_AREA = MAX_PRIMARY_DIMENSION * MAX_SECONDARY_DIMENSION;
-
-chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
-    if (request.action === 'startCapture') {
-        startCapture(request.tabId);
-        sendResponse({ok: true});
-    } else if (request.action === 'getCapture') {
-        getCaptureData(request.id, sendResponse);
-        return true;
-    }
+const jobs = new Map();
+const panels = new Map();
+const results = new Map();
+const previewURL = chrome.runtime.getURL("capture.html?");
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => chrome.contextMenus.create({
+    id: "fullPage", title: "Capturar página inteira", contexts: ["page"]
+  }));
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === "fullPage") start(tab);
 });
 
-chrome.runtime.onInstalled.addListener(function() {
-    chrome.contextMenus.create({
-        id: 'captureFullPage',
-        title: 'Capturar pagina inteira',
-        contexts: ['page']
-    });
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== "progress" || port.sender.url !== chrome.runtime.getURL("popup.html")) return;
+  let closed = false;
+  port.onDisconnect.addListener(() => {
+    closed = true;
+    for (const [id,p] of panels) if (p === port) panels.delete(id);
+  });
+  chrome.tabs.query({active:true,lastFocusedWindow:true}).then(([tab]) => {
+    if (!tab || closed) return;
+    panels.set(tab.id,port);
+    if (jobs.has(tab.id)) report(tab.id,jobs.get(tab.id).progress);
+    else start(tab);
+  });
 });
 
-chrome.contextMenus.onClicked.addListener(function(info, tab) {
-    if (info.menuItemId === 'captureFullPage') {
-        startCapture(tab.id);
-    }
-});
-
-chrome.runtime.onConnect.addListener(function(port) {
-    if (port.name === 'captureProgress') {
-        port.onMessage.addListener(function(msg) {
-            if (msg.action === 'startCapture') {
-                startCapture(msg.tabId, port);
-            }
-        });
-        port.onDisconnect.addListener(function() {
-            // popup fechado, continuar captura sem progresso
-        });
-    }
-});
-
-function startCapture(tabId, port) {
-    var sessionId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-    var sourceUrl = '';
-    var screenshots = [];
-
-    chrome.tabs.get(tabId, function(tab) {
-        sourceUrl = tab.url || '';
-        injectAndCapture(tabId, sessionId, sourceUrl, screenshots, port);
-    });
+function report(tabId,data) {
+  if (!data) return;
+  const job = jobs.get(tabId);
+  if (job) job.progress = data;
+  try { panels.get(tabId)?.postMessage(data); } catch { panels.delete(tabId); }
+  const text = data.total ? Math.round(data.done*100/data.total)+"%" : "";
+  chrome.action.setBadgeText({tabId,text}).catch(()=>{});
 }
 
-function sendPortMessage(port, msg) {
-    if (port) {
-        try { port.postMessage(msg); } catch(e) {}
-    }
+// Only the extension preview holding the random session URL can pull frames.
+// Consume one PNG per message and release it immediately.
+chrome.runtime.onMessage.addListener((msg,sender,reply) => {
+  if (!msg.token || sender.url !== previewURL + msg.token) return;
+  const result = results.get(msg.token);
+  if (!result) return reply({error:"Sessão expirada. Inicie uma nova captura."});
+  if (msg.finish || result.error) {
+    results.delete(msg.token);
+    reply({error:result.error});
+    return;
+  }
+  const frame = result.frames.shift();
+  reply({frame,remaining:result.frames.length,d:result.d});
+  if (!result.frames.length) results.delete(msg.token);
+});
+
+function bounded(promise, stage, ms=8000) {
+  let timer;
+  const limit = new Promise((_,reject)=>{
+    timer = setTimeout(()=>reject(Error("Tempo esgotado ao " + stage + ".")),ms);
+  });
+  return Promise.race([promise,limit]).finally(()=>clearTimeout(timer));
+}
+const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
+const interrupted = "Captura interrompida. Mantenha a aba original ativa.";
+chrome.tabs.onActivated.addListener(({tabId,windowId})=>{
+  for (const [id,job] of jobs) {
+    if (job.windowId === windowId && id !== tabId) job.changed = true;
+  }
+});
+
+async function start(tab) {
+  if (!tab || jobs.has(tab.id)) return;
+  const {id:tabId,windowId} = tab;
+  const token = crypto.randomUUID();
+  const job = {windowId,changed:false};
+  jobs.set(tabId,job);
+  let result;
+  try {
+    result = await capture(tab,token,job);
+  } catch (error) {
+    result = {error:error.message};
+    report(tabId,result);
+  } finally {
+    jobs.delete(tabId);
+    chrome.action.setBadgeText({tabId,text:""}).catch(()=>{});
+  }
+  results.set(token,result);
+  setTimeout(()=>results.delete(token),60000);
+  try {
+    await chrome.tabs.create({windowId,active:!job.changed,url:previewURL+token});
+  } catch {
+    results.delete(token);
+    report(tabId,{error:"Não foi possível abrir a prévia."});
+  }
 }
 
-function injectAndCapture(tabId, sessionId, sourceUrl, screenshots, port) {
-    chrome.tabs.executeScript(tabId, {file: 'page.js'}, function() {
-        if (chrome.runtime.lastError) {
-            DEBUG && console.log('[FPS] inject error:', chrome.runtime.lastError.message);
-            sendPortMessage(port, {type: 'error', error: 'Erro ao injetar script: ' + chrome.runtime.lastError.message});
-            return;
+function offsets(distance,step) {
+  const list = [];
+  for (let i=0;i<distance;i+=step) list.push(i);
+  list.push(distance);
+  return list;
+}
+
+async function capture(tab,token,job) {
+  const {id:tabId,windowId} = tab;
+  if (!/^https?:/.test(tab.url || "")) throw Error("Abra uma página HTTP ou HTTPS comum.");
+  const check = async () => {
+    const current = await bounded(chrome.tabs.get(tabId),"verificar a aba");
+    if (job.changed || !current.active || current.windowId !== windowId) throw Error(interrupted);
+  };
+  async function step(op,x,y) {
+    const data = await bounded(chrome.tabs.sendMessage(tabId,{token,op,x,y},{frameId:0}),
+      op === "move" ? "rolar a página" : "consultar a página",op==="end" ? 1200 : 5000);
+    if (!data) throw Error("A página mudou. Reinicie a captura.");
+    return data;
+  }
+  await check();
+  await bounded(chrome.scripting.executeScript({target:{tabId},files:["page.js"]}),"preparar a página");
+  try {
+    const d = await step("begin");
+    const stride = d.h > 400 ? d.h-200 : d.h;
+    const total = (Math.ceil((d.height-d.h)/stride)+1)*Math.ceil(d.width/d.w);
+    if (!Number.isFinite(total) || total>180 || !stride || !d.w) throw Error("Página muito extensa ou sem área visível.");
+    const frames = [];
+    let nextShot = 0, bytes = 0;
+    report(tabId,{done:0,total});
+    for (const top of offsets(d.height-d.h,stride)) {
+      const y = d.height-d.h-top;
+      for (const left of offsets(d.width-d.w,d.w)) {
+        const x = d.rtl ? left+d.w-d.width : left;
+        await step("move",x,y);
+        await wait(Math.max(300,nextShot-Date.now()));
+        let url;
+        for (let attempt=0;attempt<2;attempt++) {
+          await check();
+          nextShot = Date.now()+520;
+          try {
+            url = await bounded(chrome.tabs.captureVisibleTab(windowId,{format:"png"}),"capturar o trecho "+(frames.length+1));
+            if (url) break;
+          } catch (e) {
+            if (attempt || /Tempo esgotado|permission/i.test(e.message)) throw e;
+          }
+          await wait(650);
         }
-
-        chrome.tabs.sendMessage(tabId, {action: 'hideScrollbars'});
-
-        chrome.tabs.sendMessage(tabId, {action: 'getDimensions'}, function(dims) {
-            if (!dims) {
-                sendPortMessage(port, {type: 'error', error: 'Nao foi possivel obter as dimensoes da pagina.'});
-                return;
-            }
-
-            chrome.tabs.get(tabId, function(tab) {
-                var windowId = tab.windowId;
-                DEBUG && console.log('[FPS] windowId:', windowId, 'dims:', dims.fullWidth, 'x', dims.fullHeight, 'viewport:', dims.windowWidth, 'x', dims.windowHeight);
-
-                var scrollPad = 200;
-                var yDelta = dims.windowHeight - (dims.windowHeight > scrollPad ? scrollPad : 0);
-                var xDelta = dims.windowWidth;
-                var fullWidth = dims.fullWidth;
-                var fullHeight = dims.fullHeight;
-
-                if (fullWidth <= xDelta + 1) fullWidth = xDelta;
-
-                var arrangements = [];
-                var yPos = fullHeight - dims.windowHeight;
-                while (yPos > -yDelta) {
-                    var xPos = 0;
-                    while (xPos < fullWidth) {
-                        arrangements.push([xPos, Math.max(0, yPos)]);
-                        xPos += xDelta;
-                    }
-                    yPos -= yDelta;
-                }
-
-                DEBUG && console.log('[FPS] arrangements:', arrangements.length, 'total height:', fullHeight);
-
-                var total = arrangements.length;
-                var captured = 0;
-
-                function nextCapture() {
-                    if (!arrangements.length) {
-                        DEBUG && console.log('[FPS] all done, screenshots captured:', screenshots.length);
-                        chrome.tabs.sendMessage(tabId, {action: 'scrollTo', x: dims.scrollX, y: dims.scrollY});
-                        chrome.tabs.sendMessage(tabId, {action: 'showScrollbars'});
-                        finalizeCapture(sessionId, screenshots, sourceUrl, port);
-                        return;
-                    }
-
-                    var pos = arrangements[0];
-                    var x = pos[0], y = pos[1];
-
-                    chrome.tabs.sendMessage(tabId, {action: 'scrollTo', x: x, y: y}, function(result) {
-                        setTimeout(function() {
-                            chrome.tabs.captureVisibleTab(windowId, {format: 'png'}, function(dataURI) {
-                                if (!dataURI) {
-                                    DEBUG && console.log('[FPS] capture FAILED, retrying', x, y);
-                                    setTimeout(nextCapture, 1500);
-                                    return;
-                                }
-
-                                arrangements.shift();
-                                captured++;
-                                sendPortMessage(port, {type: 'progress', current: captured, total: total});
-                                DEBUG && console.log('[FPS] captured', captured, '/', total, 'pos:', x, y);
-
-                                var image = new Image();
-                                image.onload = function() {
-                                    var data = {
-                                        x: x,
-                                        y: y,
-                                        complete: captured / total,
-                                        windowWidth: dims.windowWidth,
-                                        totalWidth: fullWidth,
-                                        totalHeight: fullHeight,
-                                        devicePixelRatio: dims.devicePixelRatio,
-                                        image: {width: image.width, height: image.height}
-                                    };
-
-                                    if (data.windowWidth !== image.width) {
-                                        var scale = image.width / data.windowWidth;
-                                        data.x *= scale;
-                                        data.y *= scale;
-                                        data.totalWidth *= scale;
-                                        data.totalHeight *= scale;
-                                    }
-
-                                    if (!screenshots.length) {
-                                        Array.prototype.push.apply(screenshots, initScreenshots(data.totalWidth, data.totalHeight));
-                                        DEBUG && console.log('[FPS] initialized', screenshots.length, 'canvas(es)');
-                                    }
-
-                                    filterScreenshots(data.x, data.y, image.width, image.height, screenshots)
-                                        .forEach(function(s) {
-                                            s.ctx.drawImage(image, data.x - s.left, data.y - s.top);
-                                        });
-
-                                    nextCapture();
-                                };
-                                image.onerror = function() {
-                                    DEBUG && console.log('[FPS] image decode error, skipping');
-                                    nextCapture();
-                                };
-                                image.src = dataURI;
-                            });
-                        }, 300);
-                    });
-                }
-
-                nextCapture();
-            });
-        });
-    });
-}
-
-function initScreenshots(totalWidth, totalHeight) {
-    var badSize = (totalHeight > MAX_PRIMARY_DIMENSION || totalWidth > MAX_PRIMARY_DIMENSION || totalHeight * totalWidth > MAX_AREA);
-    var biggerWidth = totalWidth > totalHeight;
-    var maxWidth = !badSize ? totalWidth : (biggerWidth ? MAX_PRIMARY_DIMENSION : MAX_SECONDARY_DIMENSION);
-    var maxHeight = !badSize ? totalHeight : (biggerWidth ? MAX_SECONDARY_DIMENSION : MAX_PRIMARY_DIMENSION);
-    var numCols = Math.ceil(totalWidth / maxWidth);
-    var numRows = Math.ceil(totalHeight / maxHeight);
-    var result = [];
-
-    for (var row = 0; row < numRows; row++) {
-        for (var col = 0; col < numCols; col++) {
-            var canvas = document.createElement('canvas');
-            canvas.width = (col === numCols - 1 ? totalWidth % maxWidth || maxWidth : maxWidth);
-            canvas.height = (row === numRows - 1 ? totalHeight % maxHeight || maxHeight : maxHeight);
-            result.push({
-                canvas: canvas,
-                ctx: canvas.getContext('2d'),
-                left: col * maxWidth,
-                top: row * maxHeight
-            });
-        }
+        if (!url) throw Error("O navegador não retornou a imagem.");
+        await check();
+        const m = await step("read");
+        if (m.w!==d.w || m.h!==d.h || m.dpr!==d.dpr || Math.abs(m.x-x)>1 || Math.abs(m.y-y)>1)
+          throw Error("A página mudou de tamanho ou impediu a rolagem.");
+        bytes += url.length;
+        if (bytes>160000000 || url.length>60000000) throw Error("Captura grande demais. Reduza o zoom.");
+        frames.push({left,y,url});
+        report(tabId,{done:frames.length,total});
+      }
     }
-    return result;
-}
-
-function filterScreenshots(imgLeft, imgTop, imgWidth, imgHeight, screenshots) {
-    var imgRight = imgLeft + imgWidth;
-    var imgBottom = imgTop + imgHeight;
-    return screenshots.filter(function(s) {
-        return (imgLeft < s.left + s.canvas.width && imgRight > s.left && imgTop < s.top + s.canvas.height && imgBottom > s.top);
-    });
-}
-
-function finalizeCapture(sessionId, screenshots, sourceUrl, port) {
-    if (!screenshots.length) {
-        sendPortMessage(port, {type: 'error', error: 'Nenhuma captura foi obtida.'});
-        return;
-    }
-
-    var captures = screenshots.map(function(s) {
-        return { dataUrl: s.canvas.toDataURL(), width: s.canvas.width, height: s.canvas.height };
-    });
-
-    saveCaptureData(sessionId, {
-        captures: captures,
-        sourceUrl: sourceUrl,
-        timestamp: Date.now()
-    }).then(function() {
-        sendPortMessage(port, {type: 'complete'});
-        chrome.tabs.create({ url: chrome.runtime.getURL('capture.html?id=' + sessionId) });
-    });
-}
-
-function saveCaptureData(id, data) {
-    return new Promise(function(resolve, reject) {
-        var request = indexedDB.open('FullPageCaptures', 1);
-        request.onupgradeneeded = function(e) {
-            var db = e.target.result;
-            if (!db.objectStoreNames.contains('captures')) db.createObjectStore('captures', {keyPath: 'id'});
-        };
-        request.onsuccess = function(e) {
-            var db = e.target.result;
-            var tx = db.transaction('captures', 'readwrite');
-            var store = tx.objectStore('captures');
-            store.put({id: id, data: data});
-            tx.oncomplete = function() { db.close(); resolve(); };
-            tx.onerror = function(e) { db.close(); reject(e.target.error); };
-        };
-        request.onerror = function(e) { reject(e.target.error); };
-    });
-}
-
-function getCaptureData(id, callback) {
-    var request = indexedDB.open('FullPageCaptures', 1);
-    request.onsuccess = function(e) {
-        var db = e.target.result;
-        var tx = db.transaction('captures', 'readonly');
-        var store = tx.objectStore('captures');
-        var get = store.get(id);
-        get.onsuccess = function() { db.close(); callback(get.result ? get.result.data : null); };
-        get.onerror = function() { db.close(); callback(null); };
-    };
-    request.onerror = function() { callback(null); };
+    return {d,frames};
+  } finally {
+    await step("end").catch(()=>{});
+  }
 }

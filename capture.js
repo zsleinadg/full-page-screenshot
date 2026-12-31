@@ -1,161 +1,85 @@
-var sessionId = new URLSearchParams(location.search).get('id');
-var captureData = null;
+const statusLine = document.querySelector("p");
+const part = document.querySelector("#part");
+const format = document.querySelector("#format");
+const save = document.querySelector("#save");
+const preview = document.querySelector("main div");
+const token = location.search.slice(1);
+const pieces = [];
 
-chrome.runtime.sendMessage({action: 'getCapture', id: sessionId}, function(data) {
-    if (!data || !data.captures || !data.captures.length) {
-        document.getElementById('loading-msg').textContent = 'Erro: captura nao encontrada.';
-        return;
+async function assemble() {
+  let done = 0, sx, sy;
+  try {
+    while (true) {
+      const result = await chrome.runtime.sendMessage({token});
+      if (!result || result.error) throw Error(result?.error || "Sessão expirada.");
+      const {d,frame:{left,y,url},remaining} = result;
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      if (!done) {
+        sx = img.width/d.w;
+        sy = img.height/d.h;
+        const width = Math.round(d.width*sx), height = Math.round(d.height*sy);
+        if (width > 16384 || width*height > 80000000)
+          throw Error("Imagem grande demais para a memória reservada. Reduza o zoom ou a largura da janela.");
+        for (let top=0; top<height; top+=16384) {
+          const c = document.createElement("canvas");
+          c.width = width;
+          c.height = Math.min(16384,height-top);
+          pieces.push(c);
+        }
+      }
+      if (img.width !== Math.round(d.w*sx) || img.height !== Math.round(d.h*sy))
+        throw Error("A resolução mudou durante a captura.");
+      pieces.forEach((c,i) => {
+        const dy = Math.round(y*sy)-i*16384;
+        if (dy<c.height && dy+img.height>0) {
+          const ctx = c.getContext("2d");
+          ctx.drawImage(img,Math.round(left*sx),dy);
+          if (ctx.isContextLost()) throw Error("Memória insuficiente para a captura.");
+        }
+      });
+      done++;
+      statusLine.textContent = "Montando captura " + done + " de " + (done+remaining);
+      if (!remaining) break;
     }
-    captureData = data;
-    displayCapture(data);
-});
-
-
-function displayCapture(data) {
-    var img = document.getElementById('preview-img');
-    var loading = document.getElementById('loading-msg');
-    var multiInfo = document.getElementById('multi-info');
-
-    if (data.sourceUrl) {
-        document.getElementById('page-info').textContent = data.sourceUrl;
-    }
-
-    if (data.captures.length === 1) {
-        img.src = data.captures[0].dataUrl;
-        img.style.display = 'inline';
-        loading.style.display = 'none';
-    } else {
-        multiInfo.style.display = 'block';
-        multiInfo.textContent = 'Pagina dividida em ' + data.captures.length + ' partes.';
-
-        compositeCaptures(data.captures, function(compositeDataUrl) {
-            img.src = compositeDataUrl;
-            img.style.display = 'inline';
-            loading.style.display = 'none';
-        });
-    }
+    pieces.forEach((canvas,i)=>part.add(new Option("Parte " + (i+1),i)));
+    show();
+    document.querySelector("section").hidden = false;
+  } catch (error) {
+    pieces.length = 0;
+    statusLine.textContent = error.message;
+    chrome.runtime.sendMessage({token,finish:true}).catch(()=>{});
+  }
 }
+assemble();
 
-
-function compositeCaptures(captures, callback) {
-    var totalWidth = 0;
-    var totalHeight = 0;
-    var gridCols = 0;
-    var gridRows = 0;
-
-    var broken = false;
-    for (var i = 0; i < captures.length; i++) {
-        totalWidth = Math.max(totalWidth, captures[i].width);
-        totalHeight += captures[i].height;
-        if (captures[i].width > 16384 || captures[i].height > 16384) broken = true;
-    }
-    if (totalHeight > 32768 || totalWidth > 32768) broken = true;
-
-    if (broken || captures.length > 10) {
-        callback(captures[0].dataUrl);
-        return;
-    }
-
-    var canvas = document.createElement('canvas');
-    canvas.width = totalWidth;
-    canvas.height = totalHeight;
-    var ctx = canvas.getContext('2d');
-
-    var yOffset = 0;
-    var loaded = 0;
-
-    for (var j = 0; j < captures.length; j++) {
-        (function(index, offset) {
-            var img = new Image();
-            img.onload = function() {
-                ctx.drawImage(img, 0, offset);
-                loaded++;
-                if (loaded === captures.length) {
-                    callback(canvas.toDataURL());
-                }
-            };
-            img.onerror = function() {
-                loaded++;
-                if (loaded === captures.length) {
-                    callback(canvas.toDataURL());
-                }
-            };
-            img.src = captures[index].dataUrl;
-        })(j, yOffset);
-        yOffset += captures[j].height;
-    }
+function show() {
+  const c = pieces[Number(part.value)];
+  const pdf = format.value === "PDF";
+  part.hidden = pieces.length === 1 || pdf;
+  preview.replaceChildren(...(pdf ? pieces : [c]));
+  save.textContent = "Salvar " + format.value;
+  const height = pdf ? pieces.reduce((n,p) => n+p.height,0) : c.height;
+  statusLine.textContent = c.width + " × " + height + " px · " +
+    (pdf ? "Todas as partes em um PDF" : "Clique na imagem para ajustar o zoom") +
+    " · Salve antes de fechar ou recarregar";
 }
-
-
-function exportToPDF(dataUrl, width, height, filename) {
-    var format = width > height ? 'l' : 'p';
-    var pdf = new jspdf.jsPDF({orientation: format, unit: 'pt'});
-    var pageW = pdf.internal.pageSize.getWidth();
-    var pageH = pdf.internal.pageSize.getHeight();
-    var scale = pageW / width;
-    var scaledH = height * scale;
-
-    if (scaledH <= pageH) {
-        pdf.addImage(dataUrl, 'JPEG', 0, 0, pageW, scaledH);
-    } else {
-        var canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        var ctx = canvas.getContext('2d');
-        var img = new Image();
-        img.onload = function() {
-            ctx.drawImage(img, 0, 0);
-            var sliceH = pageH / scale;
-            var pages = Math.ceil(height / sliceH);
-            for (var i = 0; i < pages; i++) {
-                if (i > 0) pdf.addPage();
-                var sy = Math.round(i * sliceH);
-                var sh = Math.round(Math.min(sliceH, height - sy));
-                var sliceCanvas = document.createElement('canvas');
-                sliceCanvas.width = width;
-                sliceCanvas.height = sh;
-                var sliceCtx = sliceCanvas.getContext('2d');
-                sliceCtx.drawImage(canvas, 0, sy, width, sh, 0, 0, width, sh);
-                pdf.addImage(sliceCanvas.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, pageW, sh * scale);
-            }
-            pdf.save(filename.replace(/\.[^.]+$/, '.pdf'));
-        };
-        img.src = dataUrl;
-        return;
-    }
-    pdf.save(filename.replace(/\.[^.]+$/, '.pdf'));
-}
-
-document.getElementById('btn-download').addEventListener('click', function() {
-    if (!captureData) return;
-
-    var format = document.getElementById('select-format').value;
-    var img = document.getElementById('preview-img');
-    var url = img.src;
-
-    var sourceName = captureData.sourceUrl
-        ? captureData.sourceUrl.replace(/^https?:\/\//, '').replace(/[^a-z0-9]+/gi, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
-        : 'page';
-
-    var filename = 'screencapture-' + sourceName + '-' + Date.now() + '.' + format;
-
-    if (format === 'pdf') {
-        exportToPDF(url, img.naturalWidth, img.naturalHeight, filename);
-        return;
-    }
-
-    if (format === 'jpeg') {
-        var c = document.createElement('canvas');
-        c.width = img.naturalWidth;
-        c.height = img.naturalHeight;
-        var ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0);
-        url = c.toDataURL('image/jpeg', 0.92);
-    }
-
-    chrome.downloads.download({
-        url: url,
-        filename: filename,
-        saveAs: true
-    });
-});
+part.onchange = format.onchange = show;
+preview.onclick = () => preview.parentElement.classList.toggle("zoom");
+save.onclick = async () => {
+  save.disabled = true;
+  try {
+    const type = format.value.toLowerCase();
+    const blob = type === "pdf" ? await createPDF(pieces) : await encode(pieces[part.value],type);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "captura-" + Date.now() + (part.hidden ? "" : "-" + (+part.value+1)) + "." + type;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),60000);
+  } catch {
+    statusLine.textContent = "Falha ao gerar o arquivo. Tente outro formato.";
+  } finally {
+    save.disabled = false;
+  }
+};
