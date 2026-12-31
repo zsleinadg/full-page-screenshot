@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><style>
+body{margin:0;background:#fff9ed;color:#142b3c;font:16px Georgia}header,section{display:flex;align-items:center;justify-content:space-between;padding:0 6%}header{height:64px;font:bold 12px Arial;letter-spacing:2px}b{font:italic bold 26px Georgia;letter-spacing:-1px}
+section{height:220px;border-bottom:1px solid #142b3c33}h2{font-size:32px;margin:12px 0;font-weight:normal}small{font:bold 12px Arial;letter-spacing:3px;color:#be4432}p{max-width:320px;line-height:1.5}section svg{width:30%;border-radius:80px 80px 0 0}body>svg{width:100%;display:block}
+</style>
+<header><b>Horizonte.</b>GUIA DE VIAGEM　 /　 01</header>
+<svg id="art" viewBox="0 0 650 350" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ffa788"/><stop offset="1" stop-color="#ffe59b"/></linearGradient></defs>
+<path fill="url(#sky)" d="M0 0H650V350H0z"/>
+<circle cx="474" cy="134" r="79" fill="#fff6ca"/>
+<path fill="#e46b50" d="M0 211Q65 91 173 159T380 178Q430 155 503 189Q589 143 650 130V350H0"/>
+<path fill="#ad4b4b" d="M650 98Q613 78 582 130T465 201L650 215"/>
+<path fill="#268b94" d="M0 199H650V350H0z"/>
+<path fill="#90d4c6" d="M0 228Q111 204 268 234T650 212V350H0z"/>
+<path fill="#fff2cf" d="M0 248Q140 206 307 263T650 238V350H0z"/>
+<path fill="#ffb471" d="M0 259Q140 217 307 274T650 249V350H0z"/>
+<path fill="#0b545b" d="M0 121Q86 97 148 184T342 252L0 285"/>
+<path fill="#102f40" d="M0 146Q70 134 129 217T377 307L509 350H0z"/>
+<path fill="#fff" d="M403 222h39l-7 6h-26zm19-2v-37l-17 37zm3-32v32h13z"/>
+<path d="M312 85q10-3 16 6q3-9 14-10m-6-17q7-2 11 4q3-6 10-6" fill="none" stroke="#142b3c" stroke-width="2"/>
+<text x="36" y="49" font-family="Arial" font-size="12" letter-spacing="4" fill="#142b3c">BRASIL　 /　 LITORAL</text>
+<text x="32" y="111" font-family="Georgia" font-size="62" fill="#142b3c">Costa Sul</text>
+</svg>
+<script>
+["A primeira luz","Trilha da encosta","Entre as ondas","Vila de pescadores","Caminho de areia","No alto do farol","Fim de tarde","De volta à vila"].forEach((title,i)=>{
+ const block=document.createElement("section");
+ block.innerHTML="<div><small>PARADA　0"+(i+1)+"</small><h2>"+title+"</h2><p>"+["Siga a trilha até o mirante e veja a linha do horizonte entre as montanhas.","A maré baixa revela pequenas piscinas entre as pedras da praia."][i%2]+"</p></div>";
+ const art=document.querySelector("#art").cloneNode(true);
+ art.setAttribute("viewBox",i%2?"365 60 260 260":"185 76 270 270");
+ art.style.filter="hue-rotate("+i*18+"deg)";
+ art.querySelectorAll("text").forEach(n=>n.remove());
+ block.append(art);document.body.append(block);
+});
+</script>
